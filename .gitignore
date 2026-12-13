@@ -99,3 +99,4 @@ figures/*
 !figures/cliffwalk_reference/
 !figures/deepglobe_*/
 figures/deepglobe_*/*/
+results/

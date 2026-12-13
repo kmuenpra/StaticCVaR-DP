@@ -27,10 +27,10 @@ class CommonExperimentConfig:
     z_mapping: str = "floor"
     horizon: int | None = None
     num_simulations: int = 5000
-    max_steps: int = 150
+    max_steps: int = 500  # step limit per rollout; rollouts stop at the goal
     alphas: list[float] = field(default_factory=_default_alphas)
     fig_dir: str | None = None  # if set, every figure is also saved here as PNG
-    num_recorded_paths: int = 8  # sample episodes per alpha drawn on the grid figure
+    num_recorded_paths: int = 10  # sample episodes per alpha drawn on the grid figure
     trajectory_alphas: list[float] = field(default_factory=lambda: [0.0, 0.5, 0.9])  # subset of alphas
 
 

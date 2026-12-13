@@ -236,6 +236,56 @@ def sweep_outer_opt_over_alphas(
     }
 
 
+def cvar_value_map(
+    q_value: np.ndarray,
+    alpha: float,
+    z_grid: np.ndarray,
+    *,
+    reward_max: float | None = None,
+) -> np.ndarray:
+    """
+    CVaR of the return when starting from each state: the outer objective maximized over z, per state.
+
+    :param q_value: Augmented-state Q-function, shape (z_dim, nS, nA).
+    :param alpha: Risk level in [0, 1) (code convention).
+    :param z_grid: Discretized budget grid.
+    :param reward_max: Optional maximum reward used to select the z search domain.
+    :return: Array of shape (nS,).
+    """
+    return cvar_state_maps(q_value, alpha, z_grid, reward_max=reward_max)["value"]
+
+
+def cvar_state_maps(
+    q_value: np.ndarray,
+    alpha: float,
+    z_grid: np.ndarray,
+    *,
+    reward_max: float | None = None,
+) -> dict:
+    """
+    Per-state outer optimization, treating each state s as the start state.
+
+    For every s: z*(s) = argmax_z {-z + (min(0, z) + max_a Q[z, s, a]) / (1 - alpha)} (first maximizer,
+    as in outer_opt), the CVaR value at z*(s), and the greedy action and its Q-value at budget z*(s).
+
+    :param q_value: Augmented-state Q-function, shape (z_dim, nS, nA).
+    :param alpha: Risk level in [0, 1) (code convention).
+    :param z_grid: Discretized budget grid.
+    :param reward_max: Optional maximum reward used to select the z search domain.
+    :return: Dict of arrays of shape (nS,): z_idx, z, value (CVaR), q (max_a Q at z*), action (argmax_a).
+    """
+    n_states = q_value.shape[1]
+    z_idx = np.empty(n_states, dtype=int)
+    value = np.empty(n_states)
+    for s in range(n_states):
+        cand, fvals = outer_objective_values(q_value, s, alpha, z_grid, reward_max=reward_max)
+        k = int(np.argmax(fvals))
+        z_idx[s], value[s] = cand[k], fvals[k]
+    q_at_z = q_value[z_idx, np.arange(n_states), :]  # (nS, nA)
+    return {"z_idx": z_idx, "z": z_grid[z_idx], "value": value,
+            "q": q_at_z.max(axis=-1), "action": q_at_z.argmax(axis=-1)}
+
+
 def simulate_policy(
     env,
     policy: np.ndarray,
@@ -259,13 +309,14 @@ def simulate_policy(
     :param gamma: Discount factor.
     :param horizon: Finite horizon length; None uses max_steps.
     :param z_mapping: Projection mode when mapping raw z back to z_grid.
-    :param max_steps: Rollout length when horizon is None.
+    :param max_steps: Step limit per episode when horizon is None; an episode ends earlier at the goal.
     :param n_sim: Number of simulated episodes.
     :param rng: Optional numpy random generator.
     :param record_paths: Number of episodes (the first ones) whose visited-state sequence is kept.
-    :return: Dict of episodic statistics arrays for returns, lengths, and cliff metrics, plus
-        "state_visits" (mean visits per episode to each state, counted until the goal is first
-        reached) and "paths" (list of state-index arrays, start to goal or to the step limit).
+    :return: Dict of episodic statistics arrays for returns, lengths (steps until the goal or the
+        step limit), and cliff metrics, plus "state_visits" (mean visits per episode to each state)
+        and "paths" (list of state-index arrays, start to goal or to the step limit).
+        Episodes stop at the goal: it is absorbing with reward 0, so later steps add nothing.
     """
     if rng is None:
         rng = np.random.default_rng()
@@ -296,11 +347,13 @@ def simulate_policy(
         z_id = int(z_opt_idx)
         z_raw = float(z_grid[z_opt_idx])
         total_return = 0.0
-        is_done = False
         path = [s] if k < int(record_paths) else None
         state_visits[s] += 1
 
         for t in range(trajectory_length):
+            if s == int(env.goal_state):  # absorbing, reward 0: the episode is over
+                goal_reached[k] = True
+                break
             if horizon is None:
                 a = int(policy[z_id, s])
             else:
@@ -315,11 +368,6 @@ def simulate_policy(
             total_return += (gamma ** t) * r_aug
             eps_length[k] += 1
 
-            # Once goal is reached, we stay in the absorbing terminal, but keep simulating
-            # to match the repo's infinite-horizon evaluation convention.
-            if is_done:
-                goal_reached[k] = True
-
             # Sample next state from categorical distribution
             s = int(rng.choice(s_dim, p=P[s, a]))
 
@@ -329,13 +377,12 @@ def simulate_policy(
             z_id = pos_z_id + min_pos_idx
 
             # Navigation record (no extra RNG draws, so returns are unchanged).
-            if not is_done:
-                state_visits[s] += 1
-                if path is not None:
-                    path.append(s)
+            state_visits[s] += 1
+            if path is not None:
+                path.append(s)
 
             if s == int(env.goal_state):
-                is_done = True
+                goal_reached[k] = True
             elif s in cliff_states:
                 cliff_falls[k] += 1
                 discounted_cliff_falls[k] += gamma ** t

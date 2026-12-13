@@ -71,6 +71,58 @@ def plot_maps(tile, sat, labels, colors, names, fractions, terrain, fig_dir):
     save_current_figure(os.path.join(fig_dir, "terrain_config.png"))
 
 
+def plot_tile_mdp(tile, env, save_path, data_dir=None):
+    """
+    Satellite image | land-cover mask | MDP grid (dominant class per cell, hazards hatched), one legend.
+
+    :param tile: DeepGlobe train tile id.
+    :param env: Unwrapped GridEnv built from that tile's labeled config.
+    :param save_path: Output PNG path.
+    :param data_dir: Dataset root (default: kagglehub cache).
+    """
+    root = T.dataset_path(data_dir)
+    names, colors = T.load_class_table(os.path.join(root, "class_dict.csv"))
+    labels, _ = T.decode_mask(os.path.join(root, "train", f"{tile}_mask.png"), colors,
+                              unknown=names.index("unknown"))
+    sat = np.asarray(Image.open(os.path.join(root, "train", f"{tile}_sat.jpg")).convert("RGB"))
+    gh, gw = env.height, env.width
+    ch, cw = labels.shape[0] // gh, labels.shape[1] // gw  # cells drop the remainder pixels, as in class_fractions
+    step = max(1, labels.shape[0] // 600)
+    sat = sat[: gh * ch: step, : gw * cw: step]
+    labels = labels[: gh * ch: step, : gw * cw: step]
+
+    color_of = dict(zip(names, colors))
+    frac = np.asarray(env.config.labels, dtype=float)
+    cell_rgb = np.array([color_of[n] for n in env.config.label_names])[frac.argmax(-1)]
+
+    ext = (0, gw, gh, 0)  # cell units, row 0 at top
+    fig, ax = plt.subplots(1, 3, figsize=(15, 5.6))
+    ax[0].imshow(sat, extent=ext)
+    ax[1].imshow(colors[labels].astype(np.uint8), extent=ext)
+    ax[2].imshow(cell_rgb.astype(np.uint8), extent=ext)
+    for r in range(gh + 1):
+        ax[2].axhline(r, color="0.35", lw=0.4)
+    for c in range(gw + 1):
+        ax[2].axvline(c, color="0.35", lw=0.4)
+    for r, c in np.argwhere(env.hazard):
+        ax[2].add_patch(Rectangle((c, r), 1, 1, fill=False, hatch="xxx", edgecolor="red", lw=0))
+    for a, title in zip(ax, ("Satellite", "Land-cover mask", f"MDP grid ({gh}x{gw})")):
+        for state, lab in ((env.start_state, "S"), (env.goal_state, "G")):
+            r, c = env.from_state(state)
+            a.text(c + 0.5, r + 0.5, lab, ha="center", va="center", weight="bold",
+                   bbox=dict(boxstyle="round,pad=0.15", fc="w", ec="k", lw=0.8))
+        a.set_title(title, fontsize=12)
+        a.set_xticks([])
+        a.set_yticks([])
+
+    present = [i for i in range(len(names)) if np.any(labels == i)]
+    legend = [Patch(fc=colors[i] / 255.0, ec="k", label=names[i].replace("_", " ")) for i in present]
+    legend.append(Patch(fc="w", ec="red", hatch="xxx", label="hazard"))
+    fig.legend(handles=legend, loc="lower center", ncol=len(legend), fontsize=10, frameon=False)
+    plt.tight_layout(rect=(0, 0.06, 1, 1))
+    save_current_figure(save_path)
+
+
 def main():
     p = argparse.ArgumentParser(description="DeepGlobe tile -> GridEnv JSON config.")
     p.add_argument("--data-dir", default=None, help="Dataset root (default: kagglehub cache).")

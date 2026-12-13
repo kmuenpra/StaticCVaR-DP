@@ -508,3 +508,92 @@ def plot_grid_navigation(
                            show_alphas=show_alphas, save_path=_path(f"{fig_prefix}grid_trajectories"))
     plot_policy_vs_budget(env, policy, z_grid, z_mapping=z_mapping,
                           save_path=_path(f"{fig_prefix}grid_policy_vs_budget"))
+
+
+# ---------------------------------------------------------------------------
+# Single-alpha summary: reward, CVaR value, trajectories
+# ---------------------------------------------------------------------------
+
+def _mark_start_goal(ax, env, fontsize: float | None = 9) -> None:
+    """Outline the S/G cells of an imshow grid; add boxed S/G letters unless fontsize is None."""
+    from matplotlib.patches import Rectangle
+    for state, label in ((env.start_state, "S"), (env.goal_state, "G")):
+        r, c = env.from_state(state)
+        ax.add_patch(Rectangle((c - 0.5, r - 0.5), 1, 1, fill=False, ec="k", lw=1.5))
+        if fontsize is not None:
+            ax.text(c, r, label, ha="center", va="center", weight="bold", fontsize=fontsize,
+                    bbox=dict(boxstyle="round,pad=0.15", fc="w", ec="k", lw=0.8))
+
+
+def plot_vi_maps(env, maps: dict, paths: list, alpha: float, save_path: str) -> None:
+    """
+    Four grid maps: reward per cell (numbers); optimal budget z*(s) per cell (numbers);
+    max_a Q(s, z*(s), a) with the greedy action as an arrow; sample trajectories over the CVaR value.
+
+    :param env: Unwrapped grid environment (CliffWalkEnv or GridEnv).
+    :param maps: Output of common.utils.cvar_state_maps (keys z, q, action, value; arrays of shape (nS,)).
+    :param paths: State-index arrays from simulate_policy(record_paths=...).
+    :param alpha: Risk level in the paper convention (tail mass; 1 = risk-neutral).
+    :param save_path: Output PNG path.
+    :return: None.
+    """
+    h, w, n = env.height, env.width, _n_cells(env)
+    reward = env.R[:n, 0].reshape(h, w)
+    z_star = np.asarray(maps["z"], dtype=float)[:n].reshape(h, w)
+    q_star = np.asarray(maps["q"], dtype=float)[:n].reshape(h, w)
+    value = np.asarray(maps["value"], dtype=float)[:n].reshape(h, w)
+    fs = min(9.0, 110.0 / max(h, w))  # cell-label font size, shrinks with the grid
+
+    fig, ax = plt.subplots(1, 4, figsize=(23, 5.6), layout="constrained")
+    im = ax[0].imshow(reward, cmap="Reds_r")
+    fig.colorbar(im, ax=ax[0], shrink=0.8, label="reward")
+    norm = im.norm
+    for r in range(h):
+        for c in range(w):
+            txt = f"{reward[r, c] + 0.0:.1f}".removesuffix(".0")
+            ax[0].text(c, r, txt, ha="center", va="center", fontsize=fs,
+                       color="w" if norm(reward[r, c]) < 0.4 else "k")
+
+    # Optimal budget z*(s) = -VaR when starting from s
+    im = ax[1].imshow(z_star, cmap="cividis")
+    fig.colorbar(im, ax=ax[1], shrink=0.8, label=r"$z^*(s) = -\mathrm{VaR}_\alpha$ from cell")
+    norm = im.norm
+    for r in range(h):
+        for c in range(w):
+            ax[1].text(c, r, f"{z_star[r, c]:.1f}", ha="center", va="center", fontsize=fs,
+                       color="w" if norm(z_star[r, c]) < 0.5 else "k")
+
+    # max_a Q(s, z*(s), a) and the greedy action at that budget
+    im = ax[2].imshow(q_star, cmap="magma")
+    fig.colorbar(im, ax=ax[2], shrink=0.8, label=r"$\max_a Q(s, z^*(s), a)$")
+    norm = im.norm
+    actions = np.asarray(maps["action"])
+    for st in range(n):
+        r, c = env.from_state(st)
+        if st != env.goal_state:  # arrow in the upper part of the cell
+            dx, dy = (0.7 * v for v in _ARROW_OFFSETS[int(actions[st])])
+            ax[2].annotate("", xy=(c + dx, r - 0.12 + dy), xytext=(c - dx, r - 0.12 - dy),
+                           arrowprops=dict(arrowstyle="->", color="#40e0ff", lw=1.4))
+        ax[2].text(c, r + 0.3, f"{round(q_star[r, c], 1) + 0.0:.1f}", ha="center", va="center", fontsize=0.75 * fs,
+                   color="w" if norm(q_star[r, c]) < 0.5 else "k")
+
+    im = ax[3].imshow(value, cmap="viridis")
+    fig.colorbar(im, ax=ax[3], shrink=0.8, label=r"CVaR$_\alpha$ from cell")
+    import matplotlib.patheffects as pe
+    colors = plt.get_cmap("tab10" if len(paths) <= 10 else "tab20").colors  # one colour per episode
+    for k, path in enumerate(paths):
+        path = np.asarray(path)
+        rc = np.array([env.from_state(int(s)) for s in path[path < n]], dtype=float)
+        jitter = (k - (len(paths) - 1) / 2) * 0.04
+        ax[3].plot(rc[:, 1] + jitter, rc[:, 0] + jitter, "-", color=colors[k % len(colors)], lw=1.6,
+                   path_effects=[pe.Stroke(linewidth=2.8, foreground="w"), pe.Normal()])
+
+    titles = ("Reward", rf"Optimal budget $z^*$ ($\alpha$ = {alpha:g})",
+              r"Optimal $Q$ at $z^*$, greedy action",
+              rf"Trajectories over CVaR value ({len(paths)} episodes)")
+    for a, t in zip(ax, titles):
+        _mark_start_goal(a, env, fontsize=None if a in (ax[0], ax[1], ax[2]) else max(fs + 2, 7))  # keep numbers visible
+        a.set_title(t, fontsize=12)
+        a.set_xticks([])
+        a.set_yticks([])
+    save_current_figure(save_path)

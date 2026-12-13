@@ -111,10 +111,14 @@ class GridEnv(gym.Env):
         def grid(x, dtype):  # scalar/array/None -> (height, width) array
             return np.broadcast_to(np.asarray(0 if x is None else x, dtype=dtype), self.shape).copy()
 
+        # Per-cell maps, each (height, width): reward, side slip, back slip.
+        # Plain configs: taken from `rewards` / `side_slip` / `back_slip` (scalar or array).
         self.rewards = grid(config.rewards, float)
-        self.side = grid(config.side_slip, float)
-        self.back = grid(config.back_slip, float)
-        if config.labels is not None:  # per-cell value = label fractions @ per-label value
+        self.side_slip = grid(config.side_slip, float)  # side_slip[r, c]: P(slip to EACH perpendicular neighbour)
+        self.back_slip = grid(config.back_slip, float)  # back_slip[r, c]: P(move backwards)
+        # Labeled configs (DeepGlobe): cell value = sum_k labels[r, c, k] * value of label k,
+        # with label values from the `label_params` CSV (deepglobe/class_params.csv).
+        if config.labels is not None:
             frac = np.asarray(config.labels, dtype=float)
             if frac.shape != (*self.shape, len(config.label_names or [])):
                 raise ValueError(f"labels shape {frac.shape} != (height, width, len(label_names))")
@@ -125,11 +129,11 @@ class GridEnv(gym.Env):
                                  f"check label_rewards in the config and {self.config.label_params}")
             self.rewards = frac @ self._per_label(table["label_rewards"], "label_rewards")
             if table["label_side_slip"] is not None:
-                self.side = frac @ self._per_label(table["label_side_slip"], "label_side_slip")
+                self.side_slip = frac @ self._per_label(table["label_side_slip"], "label_side_slip")
             if table["label_back_slip"] is not None:
-                self.back = frac @ self._per_label(table["label_back_slip"], "label_back_slip")
+                self.back_slip = frac @ self._per_label(table["label_back_slip"], "label_back_slip")
         if not is_slippery:
-            self.side, self.back = np.zeros(self.shape), np.zeros(self.shape)
+            self.side_slip, self.back_slip = np.zeros(self.shape), np.zeros(self.shape)
         self.hazard = grid(config.hazard, bool)
         if config.labels is not None and config.hazard is None and table["label_hazard"] is not None:
             flags = self._per_label(table["label_hazard"], "label_hazard")
@@ -168,10 +172,10 @@ class GridEnv(gym.Env):
                 raise ValueError(f"{name} {(r, c)} is off-grid or blocked")
         if np.any(self.rewards > 0) or cfg.fail_reward > 0:
             raise ValueError("rewards must be <= 0 (paper Assumption 5.1; rollouts assume z >= 0)")
-        for name, x in (("side_slip", self.side), ("back_slip", self.back), ("fail_prob", self.fail_prob)):
+        for name, x in (("side_slip", self.side_slip), ("back_slip", self.back_slip), ("fail_prob", self.fail_prob)):
             if np.any((x < 0) | (x > 1)):
                 raise ValueError(f"{name} must lie in [0, 1]")
-        if np.any(2 * self.side + self.back > 1 + 1e-12):
+        if np.any(2 * self.side_slip + self.back_slip > 1 + 1e-12):
             raise ValueError("need 2 * side_slip + back_slip <= 1")
 
     def _label_table(self):
@@ -218,20 +222,40 @@ class GridEnv(gym.Env):
         return R
 
     def _compute_transitions(self):
+        """
+        P[s, a, s'] = probability of reaching s' after action a in cell s.
+
+        Each cell (r, c) uses its own slip probabilities, set in __init__:
+            p_side = self.side_slip[r, c]   p_back = self.back_slip[r, c]
+        Action a (0 UP, 1 RIGHT, 2 DOWN, 3 LEFT) then moves the agent
+            in direction a                    with prob 1 - 2 * p_side - p_back
+            90 degrees clockwise of a         with prob p_side
+            opposite to a                     with prob p_back
+            90 degrees counter-clockwise of a with prob p_side
+        A move off the grid or into a blocked cell leaves the agent in place.
+        With fail_prob set, all of the above is scaled by (1 - p_fail) and p_fail goes to FAIL.
+        """
         P = np.zeros((self.nS, self.nA, self.nS))
         for s in range(self.n_cells):
             r, c = self.from_state(s)
             if s == self.goal_state or self.blocked[r, c]:
                 P[s, :, s] = 1.0  # goal absorbing; blocked cells unreachable
                 continue
-            nxt = [self._move(r, c, m) for m in range(4)]
-            sd, bk, f = self.side[r, c], self.back[r, c], self.fail_prob[r, c]
+            p_side = self.side_slip[r, c]
+            p_back = self.back_slip[r, c]
+            p_fail = self.fail_prob[r, c]
+            neighbour = [self._move(r, c, d) for d in range(4)]  # cell reached going UP, RIGHT, DOWN, LEFT
             for a in range(self.nA):
-                # direction (a + k) % 4: intended, right, back, left
-                for k, w in enumerate((1 - 2 * sd - bk, sd, bk, sd)):
-                    P[s, a, nxt[(a + k) % 4]] += (1 - f) * w
-                if f > 0:
-                    P[s, a, self.fail_state] += f
+                outcomes = (
+                    (a, 1 - 2 * p_side - p_back),  # intended direction
+                    ((a + 1) % 4, p_side),          # clockwise slip
+                    ((a + 2) % 4, p_back),          # backwards slip
+                    ((a + 3) % 4, p_side),          # counter-clockwise slip
+                )
+                for direction, prob in outcomes:
+                    P[s, a, neighbour[direction]] += (1 - p_fail) * prob
+                if p_fail > 0:
+                    P[s, a, self.fail_state] += p_fail
         if self.fail_state is not None:
             P[self.fail_state, :, self.sink_state] = 1.0
             P[self.sink_state, :, self.sink_state] = 1.0

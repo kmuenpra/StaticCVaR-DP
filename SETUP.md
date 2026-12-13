@@ -27,9 +27,9 @@ Makes the repo packages (`environments`, `algos`, `common`, `configs`) importabl
 ## 2. Smoke test (CliffWalk, about 10 s)
 
 ```
-python scripts/run_value_iteration.py --z-dim 201 --num-simulations 200 --fig-dir figures/smoke_vi
+python scripts/run_value_iteration.py --z-dim 201 --num-simulations 200 --results-dir results/smoke_vi
 ```
-Runs value iteration and saves the figures. Close any plot windows that open. The output should end with `Estimated CVaR and VaR:  0.8 -12.9... -11.0...`.
+Runs value iteration at `alpha=0.8` and saves `vi_maps.png` to `results/smoke_vi/alpha0.8/`.
 
 ```
 python scripts/run_q_learning.py --z-dim 201 --num-simulations 200 --num-episodes 2000 --fig-dir figures/smoke_ql
@@ -54,7 +54,7 @@ Full runs: drop the small flags (default `z_dim=501`). Add `--z-dim 5001` to mat
                 │  python scripts/run_value_iteration.py --tile <id>
                 ▼                     (alphas, gamma, z-grid: configs/config.py)
  ┌──────────────────────────────┐
- │ 3. CVaR policy + figures     │  figures/<run-name>/
+ │ 3. CVaR policy + figures     │  results/<grid>/  (VI)
  └──────────────────────────────┘
 ```
 
@@ -91,9 +91,13 @@ Code `alpha` = 1 − paper α: `0` is risk-neutral, `0.99` is very risk-averse.
 ### 3.4 Run the CVaR MDP on one map
 
 ```
-python scripts/run_value_iteration.py --tile 533952
+python scripts/run_value_iteration.py --tile 533952 --alpha 0 0.5 0.9
 ```
-Solves the map for every alpha and saves the figures to `figures/deepglobe_533952_12x12/vi/`. Use `scripts/run_q_learning.py` the same way for Q-learning.
+Solves the map once, then for each `--alpha` picks the optimal initial budget and rolls out the policy. Figures go to `results/deepglobe_533952_12x12/`:
+- `tile_overview.png`: satellite image, land-cover mask and MDP grid (hazards hatched).
+- `alpha<alpha>/vi_maps.png`: reward per cell; optimal budget z* per cell (= −VaR when starting there); max_a Q at z* with the greedy action as an arrow; sample trajectories over the CVaR value map.
+
+`scripts/run_q_learning.py` takes `--tile` too, but it sweeps `alphas` from `configs/config.py` and saves its figures to `figures/deepglobe_533952_12x12/ql/`.
 
 | Optional flag | Default | Meaning |
 |---|---|---|
@@ -103,15 +107,15 @@ Solves the map for every alpha and saves the figures to `figures/deepglobe_53395
 | `--tol` | 1e-4 | Value iteration stops when a sweep changes no Q-value by more than this; `1e-2` takes about half as many sweeps |
 | `--z-mapping` | floor | `floor` gives a lower bound on CVaR, `ceil` an upper bound |
 | `--gamma` | 0.9 | Discount factor |
+| `--alpha A [A ...]` | 0.8 | Risk level(s), code convention; one `alpha<A>/` folder each |
 | `--num-simulations` | 5000 | Rollouts per alpha for the empirical CVaR and plots |
-| `--max-steps` | 150 | Steps per rollout |
+| `--max-steps` | 500 | Step limit per rollout (a rollout stops at the goal) |
 | `--seed` | 1 | Random seed |
-| `--trajectory-alphas` | 0.0 0.5 0.9 | Alphas whose sample paths are drawn on the grid figure |
-| `--fig-dir NAME` | `deepglobe_<id>_<H>x<W>/vi` | Save figures to `figures/NAME/` instead |
+| `--num-paths` | 10 | Sample trajectories drawn on the value map, one colour each |
+| `--results-dir DIR` | `results/<grid>` | Output folder |
 | `--grid-config PATH` | | Any grid-config JSON, instead of `--tile` |
-| `--alpha` | 0.8 | Only changes the printed "Estimated CVaR and VaR" line |
 
-`run_q_learning.py` also takes `--num-episodes`, `--learning-rate`, `--min-learning-rate`, `--lr-decay`, `--epsilon-start`, `--epsilon-end` and `--epsilon-decay`. The alpha sweep itself is `alphas` in `configs/config.py`.
+`run_q_learning.py` takes `--trajectory-alphas` and `--fig-dir NAME` (save to `figures/NAME/`) instead of `--alpha`, `--num-paths` and `--results-dir`. It also takes `--num-episodes`, `--learning-rate`, `--min-learning-rate`, `--lr-decay`, `--epsilon-start`, `--epsilon-end` and `--epsilon-decay`. The alpha sweep itself is `alphas` in `configs/config.py`.
 
 ## Appendix: DeepGlobe labels
 
