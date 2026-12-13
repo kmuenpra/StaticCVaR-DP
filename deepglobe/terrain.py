@@ -83,12 +83,10 @@ def build_terrain(fractions: np.ndarray, params: dict, hazard_thresh: float = 0.
     }
 
 
-def to_grid_config(fractions: np.ndarray, names: list[str], params: dict, terrain: dict) -> GridConfig:
-    """Labeled GridConfig: per-label reward/slips + per-cell label fractions (edit label_* in the JSON)."""
+def to_grid_config(fractions: np.ndarray, names: list[str], label_params: str, terrain: dict,
+                   hazard_thresh: float = 0.5) -> GridConfig:
+    """Labeled GridConfig: per-cell label fractions; per-label reward/slips/hazard read from `label_params` at load."""
     gh, gw, _ = fractions.shape
     return GridConfig(height=gh, width=gw, start=terrain["start"], goal=terrain["goal"],
-                      label_rewards=dict(zip(names, params["reward"].tolist())),
-                      label_side_slip=dict(zip(names, params["side_slip"].tolist())),
-                      label_back_slip=dict(zip(names, params["back_slip"].tolist())),
-                      rewards=None, hazard=terrain["hazard"].astype(int),
+                      label_params=label_params, hazard_thresh=hazard_thresh,
                       label_names=list(names), labels=np.round(fractions, 4))

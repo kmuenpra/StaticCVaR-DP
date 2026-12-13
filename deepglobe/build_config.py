@@ -5,7 +5,8 @@ Build a GridEnv config from one DeepGlobe train tile.
 
 Writes environments/grid_configs/deepglobe_<id>_<H>x<W>.json, plus maps (.npz) and figures
 in figures/deepglobe_<id>_<H>x<W>/. Run value iteration with --grid-config <json>.
-Per-label rewards and slips start from class_params.csv; edit the JSON's `label_*` blocks to change them.
+The JSON points to class_params.csv (`label_params`), which GridEnv reads at load: edit the CSV to change
+per-label rewards, slips and hazard flags for every config; a `label_*` block in one JSON overrides it for that tile.
 """
 
 import argparse
@@ -100,7 +101,8 @@ def build(root, names, colors, tile, args):
     fractions = T.class_fractions(labels, len(names), tuple(args.grid))
     params = T.class_params(args.params, names)
     terrain = T.build_terrain(fractions, params, args.hazard_thresh)
-    T.to_grid_config(fractions, names, params, terrain).to_json(out)
+    label_params = os.path.relpath(os.path.abspath(args.params), REPO).replace(os.sep, "/")
+    T.to_grid_config(fractions, names, label_params, terrain, args.hazard_thresh).to_json(out)
 
     np.savez(os.path.join(fig_dir, "maps.npz"), class_fractions=fractions, class_names=names,
              reward=terrain["reward"], slip=terrain["slip"], hazard=terrain["hazard"],

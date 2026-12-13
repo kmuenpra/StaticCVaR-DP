@@ -21,7 +21,7 @@ class EnvConfig:
 class CommonExperimentConfig:
     seed: int = 1
     gamma: float = 0.9
-    z_dim: int = 5001
+    z_dim: int = 501  # paper App. D uses 5001 (pass --z-dim 5001 to reproduce); 501 keeps VI fast
     z_min: float = -110.0
     z_max: float = 110.0
     z_mapping: str = "floor"
@@ -37,6 +37,7 @@ class CommonExperimentConfig:
 @dataclass
 class ValueIterationConfig:
     alpha: float = 0.8  # placeholder
+    tol: float = 1e-4  # stop when a sweep changes no Q-value by more than this
 
 
 @dataclass

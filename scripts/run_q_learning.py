@@ -3,12 +3,14 @@ CVaR Q-learning Script
 """
 
 import argparse
+import os
 import time
 import numpy as np
 import gymnasium as gym
 from typing import Any
 from itertools import count
 import environments
+from environments.grid import deepglobe_config
 from common.plotting import plot_z_vs_alpha, plot_grid_navigation, resolve_fig_dir
 from common.utils import simulate_policy, parse_empirical_results
 from algos.q_learning import QLearning
@@ -42,6 +44,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Also save every figure as PNG in figures/<FIG_DIR> (e.g. smoke_vi or figures/smoke_vi).")
     parser.add_argument("--trajectory-alphas", type=float, nargs="+", default=None,
                         help="Risk levels (subset of the alpha sweep) shown on the grid-trajectory figure.")
+    parser.add_argument("--tile", type=str, default=None,
+                        help="DeepGlobe tile id (e.g. 533952 or 533952_24x24); uses its grid config and, "
+                             "without --fig-dir, saves figures to figures/deepglobe_<id>_<H>x<W>/ql.")
     parser.add_argument("--grid-config", type=str, default=None,
                         help="GridEnv JSON config (e.g. environments/grid_configs/cliffwalk.json).")
     return parser
@@ -93,6 +98,14 @@ def main() -> None:
         cfg.common.trajectory_alphas = args.trajectory_alphas
     if args.grid_config is not None:
         cfg.env.grid_config = args.grid_config
+    if args.tile is not None:
+        if args.grid_config is not None:
+            raise SystemExit("pass --tile or --grid-config, not both")
+        cfg.env.grid_config = deepglobe_config(args.tile)
+        print(f"Tile {args.tile}: {os.path.relpath(cfg.env.grid_config)}")
+        if args.fig_dir is None:
+            name = os.path.splitext(os.path.basename(cfg.env.grid_config))[0]
+            cfg.common.fig_dir = resolve_fig_dir(os.path.join(name, "ql"))
 
     np.random.seed(cfg.common.seed)
     rng = np.random.default_rng(cfg.common.seed)
@@ -225,6 +238,10 @@ def main() -> None:
         fig_dir=cfg.common.fig_dir,
         fig_prefix="ql_",
     )
+    if cfg.common.fig_dir is not None:
+        print(f"Figures saved to {os.path.relpath(cfg.common.fig_dir)}")
+    else:
+        print("Figures not saved (pass --fig-dir NAME or --tile ID to save them under figures/)")
 
 
 if __name__ == "__main__":

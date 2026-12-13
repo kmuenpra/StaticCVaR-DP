@@ -98,13 +98,13 @@ Useful overrides:
      --epsilon-end 0.1
 
 
-3) Reference output from ``run_value_iteration.py`` (default hyperparameters)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Command used:
+3) Reference output from ``run_value_iteration.py`` (paper hyperparameters)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Command used (the paper's z-grid; the default ``--z-dim`` is 501 for speed):
 
 .. code-block:: bash
 
-   python scripts/run_value_iteration.py
+   python scripts/run_value_iteration.py --z-dim 5001
 
 Return distribution under risk-aware policies for various alpha levels. The red diamonds represent the empirical CVaR performance compared with the performance under a risk-neutral policy indicated by black circles:
 
