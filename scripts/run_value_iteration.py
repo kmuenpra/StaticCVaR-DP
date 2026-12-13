@@ -7,7 +7,7 @@ import numpy as np
 import gymnasium as gym
 from typing import Any
 import environments
-from common.plotting import plot_z_vs_alpha
+from common.plotting import plot_z_vs_alpha, plot_grid_navigation, resolve_fig_dir
 from common.utils import simulate_policy, parse_empirical_results
 from algos.value_iteration import infinite_horizon_static_cvar_value_iteration
 from configs.config import default_vi_config
@@ -29,6 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--alpha", type=float, default=None)
     parser.add_argument("--num-simulations", type=int, default=None)
     parser.add_argument("--max-steps", type=int, default=None)
+    parser.add_argument("--fig-dir", type=str, default=None,
+                        help="Also save every figure as PNG in figures/<FIG_DIR> (e.g. smoke_vi or figures/smoke_vi).")
+    parser.add_argument("--trajectory-alphas", type=float, nargs="+", default=None,
+                        help="Risk levels (subset of the alpha sweep) shown on the grid-trajectory figure.")
+    parser.add_argument("--grid-config", type=str, default=None,
+                        help="GridEnv JSON config (e.g. environments/grid_configs/cliffwalk.json).")
     return parser
 
 
@@ -58,6 +64,12 @@ def main() -> None:
         cfg.common.num_simulations = args.num_simulations
     if args.max_steps is not None:
         cfg.common.max_steps = args.max_steps
+    if args.fig_dir is not None:
+        cfg.common.fig_dir = resolve_fig_dir(args.fig_dir)
+    if args.trajectory_alphas is not None:
+        cfg.common.trajectory_alphas = args.trajectory_alphas
+    if args.grid_config is not None:
+        cfg.env.grid_config = args.grid_config
 
     np.random.seed(cfg.common.seed)
     rng = np.random.default_rng(cfg.common.seed)
@@ -65,9 +77,15 @@ def main() -> None:
         "random_generator": rng,
         "is_slippery": cfg.env.is_slippery,
     }
+    if cfg.env.grid_config is not None:
+        cfg.env.env_name, kwargs["config"] = "GridCVaR-v0", cfg.env.grid_config
 
     # Create gym env
     env = gym.make(cfg.env.env_name, **kwargs)
+    r_gamma = float(np.max(np.abs(env.unwrapped.R))) / (1.0 - cfg.common.gamma)
+    if r_gamma > min(-cfg.common.z_min, cfg.common.z_max):
+        print(f"Warning: z-grid [{cfg.common.z_min}, {cfg.common.z_max}] does not cover "
+              f"+-r_max/(1-gamma) = +-{r_gamma:g}; widen --z-min/--z-max.")
 
     z_grid = np.linspace(cfg.common.z_min, cfg.common.z_max, cfg.common.z_dim)
     alphas = cfg.common.alphas
@@ -104,6 +122,7 @@ def main() -> None:
                 max_steps=cfg.common.max_steps,
                 n_sim=cfg.common.num_simulations,
                 rng=rng,
+                record_paths=cfg.common.num_recorded_paths,
             )
         all_alpha_eps.append(eps_stats)
 
@@ -111,7 +130,23 @@ def main() -> None:
     parse_empirical_results(
         alphas=alphas,
         all_alpha_episodes=all_alpha_eps,
-        n_bins=cfg.common.z_dim
+        n_bins=cfg.common.z_dim,
+        fig_dir=cfg.common.fig_dir,
+        fig_prefix="vi_",
+    )
+
+    # Plot the grid world: layout, sampled trajectories per alpha, policy vs budget
+    plot_grid_navigation(
+        env.unwrapped,
+        alphas,
+        all_alpha_eps,
+        augmented_policy,
+        z_alpha_idx,
+        z_grid,
+        show_alphas=cfg.common.trajectory_alphas,
+        z_mapping=cfg.common.z_mapping,
+        fig_dir=cfg.common.fig_dir,
+        fig_prefix="vi_",
     )
 
 

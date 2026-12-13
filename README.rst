@@ -108,19 +108,46 @@ Command used:
 
 Return distribution under risk-aware policies for various alpha levels. The red diamonds represent the empirical CVaR performance compared with the performance under a risk-neutral policy indicated by black circles:
 
-.. image:: images/vi_cvar_returns_and_performance.png
+.. image:: figures/cliffwalk_reference/vi_cvar_returns_and_performance.png
    :alt: Value-iteration default run: return distributions and empirical CVaR.
    :width: 80%
    :align: center
 
 Discounted cliff entries under risk-aware policies for various alpha levels (alpha = 1.0 corresponds to risk-neutral behavior):
 
-.. image:: images/vi_cvar_discounted_falls.png
+.. image:: figures/cliffwalk_reference/vi_cvar_discounted_falls.png
    :alt: Value-iteration default run: discounted cliff entries versus risk level.
    :width: 80%
    :align: center
 
-``run_q_learning.py`` will produce the same two plots for the static CVaR Q-learning algorithm.
+The run also draws the grid world itself. The layout shows the start (S), the goal (G), the cliff cells and the reward collected when leaving each cell:
+
+.. image:: figures/cliffwalk_reference/cliffwalk_layout.png
+   :alt: CliffWalk layout with start, goal, cliff cells and per-cell rewards.
+   :width: 45%
+   :align: center
+
+Sampled trajectories for a few risk levels (set with ``--trajectory-alphas``; default ``0.0 0.5 0.9`` in code convention, i.e. alpha = 1.0, 0.5, 0.1). Top row: greedy action at the optimal initial budget and eight sample episodes. Bottom row: mean number of visits per episode to each cell, counted until the goal is reached:
+
+.. image:: figures/cliffwalk_reference/vi_grid_trajectories.png
+   :alt: Value-iteration default run: sampled CliffWalk trajectories and state-visitation frequencies per risk level.
+   :width: 100%
+   :align: center
+
+The greedy augmented policy depends on the budget ``z``, which is carried along the trajectory as ``z' = (z + r) / gamma``. For ``z <= 0`` the agent acts risk-neutrally. As ``z`` grows, the remaining rewards matter less, and beyond ``z = 10 / (1 - gamma) = 100`` they no longer affect the objective at all:
+
+.. image:: figures/cliffwalk_reference/vi_grid_policy_vs_budget.png
+   :alt: Value-iteration default run: greedy policy at several budgets z.
+   :width: 100%
+   :align: center
+
+``run_q_learning.py`` will produce the same plots for the static CVaR Q-learning algorithm.
+
+To also save every figure as a PNG (useful when running headless with ``MPLBACKEND=Agg``), pass a directory. Files are prefixed ``vi_`` or ``ql_``:
+
+.. code-block:: bash
+
+   python scripts/run_value_iteration.py --fig-dir figures/
 
 4) Experimental Configuration
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

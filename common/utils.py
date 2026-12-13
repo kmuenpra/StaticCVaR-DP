@@ -247,6 +247,7 @@ def simulate_policy(
     max_steps: int = 150,
     n_sim: int = 10_000,
     rng=None,
+    record_paths: int = 0,
 ) -> dict:
     """
     Simulate trajectories using a given deterministic (risk-averse) policy.
@@ -261,7 +262,10 @@ def simulate_policy(
     :param max_steps: Rollout length when horizon is None.
     :param n_sim: Number of simulated episodes.
     :param rng: Optional numpy random generator.
-    :return: Dict of episodic statistics arrays for returns, lengths, and cliff metrics.
+    :param record_paths: Number of episodes (the first ones) whose visited-state sequence is kept.
+    :return: Dict of episodic statistics arrays for returns, lengths, and cliff metrics, plus
+        "state_visits" (mean visits per episode to each state, counted until the goal is first
+        reached) and "paths" (list of state-index arrays, start to goal or to the step limit).
     """
     if rng is None:
         rng = np.random.default_rng()
@@ -280,6 +284,8 @@ def simulate_policy(
     cliff_falls = np.zeros(int(n_sim), dtype=int)
     discounted_cliff_falls = np.zeros(int(n_sim), dtype=float)
     goal_reached = np.zeros(int(n_sim), dtype=bool)
+    state_visits = np.zeros(s_dim, dtype=float)
+    paths: list[np.ndarray] = []
 
     positive_z_indx = np.where(z_grid > 0.0)[0]
     pos_z_grid = z_grid[positive_z_indx]
@@ -291,6 +297,8 @@ def simulate_policy(
         z_raw = float(z_grid[z_opt_idx])
         total_return = 0.0
         is_done = False
+        path = [s] if k < int(record_paths) else None
+        state_visits[s] += 1
 
         for t in range(trajectory_length):
             if horizon is None:
@@ -320,6 +328,12 @@ def simulate_policy(
             _, pos_z_id = map_z_to_index(pos_z_grid, z_raw, mode=z_mapping)
             z_id = pos_z_id + min_pos_idx
 
+            # Navigation record (no extra RNG draws, so returns are unchanged).
+            if not is_done:
+                state_visits[s] += 1
+                if path is not None:
+                    path.append(s)
+
             if s == int(env.goal_state):
                 is_done = True
             elif s in cliff_states:
@@ -327,6 +341,8 @@ def simulate_policy(
                 discounted_cliff_falls[k] += gamma ** t
 
         episode_returns[k] = total_return
+        if path is not None:
+            paths.append(np.asarray(path, dtype=int))
 
     return {
         "eps_return": episode_returns,
@@ -334,6 +350,8 @@ def simulate_policy(
         "eps_cliff_falls": cliff_falls,
         "eps_discounted_cliff_falls": discounted_cliff_falls,
         "eps_goal_reached": goal_reached,
+        "state_visits": state_visits / max(1, int(n_sim)),
+        "paths": paths,
     }
 
 
@@ -381,6 +399,8 @@ def parse_empirical_results(
     alphas,
     all_alpha_episodes,
     n_bins: int,
+    fig_dir: str | None = None,
+    fig_prefix: str = "",
 ) -> dict:
     """
     Compute summary statistics and render standard empirical plots.
@@ -388,6 +408,8 @@ def parse_empirical_results(
     :param alphas: Risk levels corresponding to evaluated policies.
     :param all_alpha_episodes: Episode-stat dictionaries for each risk level.
     :param n_bins: Histogram/binning resolution parameter for downstream plotting.
+    :param fig_dir: Optional directory where the figures are also saved as PNG.
+    :param fig_prefix: File-name prefix for saved figures (e.g. "vi_").
     :return: Dictionary of rollout summary statistics.
     """
 
@@ -398,7 +420,9 @@ def parse_empirical_results(
     plot_empirical_results(
         alphas=alphas,
         all_alpha_episodes=all_alpha_episodes,
-        rollout_statistics=rollout_statistics
+        rollout_statistics=rollout_statistics,
+        fig_dir=fig_dir,
+        fig_prefix=fig_prefix,
     )
 
     return rollout_statistics

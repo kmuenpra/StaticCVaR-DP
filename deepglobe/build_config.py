@@ -1,0 +1,122 @@
+"""
+Build a GridEnv config from one DeepGlobe train tile.
+
+    python -m deepglobe.build_config [--tile ID [ID ...] | --seed N] [--grid H W] [--data-dir PATH]
+
+Writes environments/grid_configs/deepglobe_<id>_<H>x<W>.json, plus maps (.npz) and figures
+in figures/deepglobe_<id>_<H>x<W>/. Run value iteration with --grid-config <json>.
+Per-label rewards and slips start from class_params.csv; edit the JSON's `label_*` blocks to change them.
+"""
+
+import argparse
+import glob
+import os
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.colors import ListedColormap
+from matplotlib.patches import Patch, Rectangle
+from PIL import Image
+
+from common.plotting import save_current_figure
+from deepglobe import terrain as T
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+
+
+def _decorate(ax, terrain, gh, gw, title):
+    """Cell grid, hazard hatching, S/G labels."""
+    for r in range(gh + 1):
+        ax.axhline(r, color="w", lw=0.3)
+    for c in range(gw + 1):
+        ax.axvline(c, color="w", lw=0.3)
+    for r, c in np.argwhere(terrain["hazard"]):
+        ax.add_patch(Rectangle((c, r), 1, 1, fill=False, hatch="xxx", edgecolor="red", lw=0))
+    for key, lab in (("start", "S"), ("goal", "G")):
+        r, c = terrain[key]
+        ax.text(c + 0.5, r + 0.5, lab, ha="center", va="center", weight="bold", color="k",
+                bbox=dict(boxstyle="round,pad=0.15", fc="w", ec="k", lw=0.8))
+    ax.set_title(title, fontsize=10)
+    ax.set_xticks([])
+    ax.set_yticks([])
+
+
+def plot_maps(tile, sat, labels, colors, names, fractions, terrain, fig_dir):
+    gh, gw, k = fractions.shape
+    ext = (0, gw, gh, 0)  # cell units, row 0 at top
+    cmap = ListedColormap(colors / 255.0)
+    legend = [Patch(fc=colors[i] / 255.0, ec="k", label=n) for i, n in enumerate(names)]
+
+    fig, ax = plt.subplots(1, 3, figsize=(16, 5.6))
+    ax[0].imshow(sat[::4, ::4], extent=ext)
+    ax[1].imshow(colors[labels[::4, ::4]].astype(np.uint8), extent=ext)
+    ax[2].imshow(fractions.argmax(-1), cmap=cmap, vmin=-0.5, vmax=k - 0.5, extent=ext)
+    for a, t in zip(ax, (f"satellite {tile}", "decoded mask", f"dominant class per cell ({gh}x{gw})")):
+        _decorate(a, terrain, gh, gw, t)
+    fig.legend(handles=legend, loc="lower center", ncol=len(names), fontsize=9, frameon=False)
+    plt.tight_layout(rect=(0, 0.06, 1, 1))
+    save_current_figure(os.path.join(fig_dir, "tile_classes.png"))
+
+    fig, ax = plt.subplots(1, 2, figsize=(12, 5.6))
+    ax[0].imshow(sat[::4, ::4], extent=ext)
+    im = ax[0].imshow(terrain["reward"], cmap="magma", alpha=0.65, extent=ext)
+    fig.colorbar(im, ax=ax[0], fraction=0.046, label=r"reward $r(s)=\sum_k \pi_k(s)\,r_k$")
+    im = ax[1].imshow(terrain["slip"], cmap="Blues", extent=ext)
+    fig.colorbar(im, ax=ax[1], fraction=0.046, label=r"total slip $\sum_k \pi_k(s)\,(2\,side_k + back_k)$")
+    _decorate(ax[0], terrain, gh, gw, "reward over satellite (red hatch: hazard)")
+    _decorate(ax[1], terrain, gh, gw, "total slip probability (2 side + back)")
+    plt.tight_layout()
+    save_current_figure(os.path.join(fig_dir, "terrain_config.png"))
+
+
+def main():
+    p = argparse.ArgumentParser(description="DeepGlobe tile -> GridEnv JSON config.")
+    p.add_argument("--data-dir", default=None, help="Dataset root (default: kagglehub cache).")
+    p.add_argument("--tile", nargs="+", default=None, help="Train tile id(s) (default: one random by --seed).")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--grid", type=int, nargs=2, default=(24, 24), metavar=("H", "W"))
+    p.add_argument("--params", default=os.path.join(HERE, "class_params.csv"))
+    p.add_argument("--hazard-thresh", type=float, default=0.5)
+    args = p.parse_args()
+
+    root = T.dataset_path(args.data_dir)
+    names, colors = T.load_class_table(os.path.join(root, "class_dict.csv"))
+    tiles = sorted(os.path.basename(f)[: -len("_mask.png")]
+                   for f in glob.glob(os.path.join(root, "train", "*_mask.png")))
+    for tile in args.tile or [tiles[np.random.default_rng(args.seed).integers(len(tiles))]]:
+        build(root, names, colors, tile, args)
+
+
+def build(root, names, colors, tile, args):
+    """One tile -> JSON config, maps.npz and figures."""
+    name = f"deepglobe_{tile}_{args.grid[0]}x{args.grid[1]}"
+    out = os.path.join(REPO, "environments", "grid_configs", f"{name}.json")
+    fig_dir = os.path.join(REPO, "figures", name)
+    os.makedirs(fig_dir, exist_ok=True)
+
+    labels, unmatched = T.decode_mask(os.path.join(root, "train", f"{tile}_mask.png"),
+                                      colors, unknown=names.index("unknown"))
+    fractions = T.class_fractions(labels, len(names), tuple(args.grid))
+    params = T.class_params(args.params, names)
+    terrain = T.build_terrain(fractions, params, args.hazard_thresh)
+    T.to_grid_config(fractions, names, params, terrain).to_json(out)
+
+    np.savez(os.path.join(fig_dir, "maps.npz"), class_fractions=fractions, class_names=names,
+             reward=terrain["reward"], slip=terrain["slip"], hazard=terrain["hazard"],
+             start=terrain["start"], goal=terrain["goal"], tile_id=tile)
+    sat = np.asarray(Image.open(os.path.join(root, "train", f"{tile}_sat.jpg")).convert("RGB"))
+    plot_maps(tile, sat, labels, colors, names, fractions, terrain, fig_dir)
+
+    r_max = float(-terrain["reward"].min())
+    share = {n: round(float(v), 3) for n, v in zip(names, fractions.mean((0, 1)))}
+    print(f"tile {tile} | class shares {share}")
+    print(f"unmatched pixels {unmatched:.4%} (counted as unknown) | hazard cells {int(terrain['hazard'].sum())}"
+          f" | start {terrain['start']} goal {terrain['goal']}")
+    print(f"max|r| = {r_max:.3f} -> z-grid needs about +-{r_max / 0.1:.0f} (gamma 0.9), "
+          f"+-{r_max / 0.05:.0f} (gamma 0.95)")
+    print(f"config  {out}\nfigures {fig_dir}")
+
+
+if __name__ == "__main__":
+    main()

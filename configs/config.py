@@ -14,6 +14,7 @@ class EnvConfig:
     env_name: str = "CliffWalkCVaR-v0"
     is_slippery: bool = True
     reset_prob: float = 1.0  # Reset agent to any safe cell with uniform prob. (used for q-learning)
+    grid_config: str | None = None  # GridEnv JSON path; if set, env_name becomes GridCVaR-v0
 
 
 @dataclass
@@ -28,6 +29,9 @@ class CommonExperimentConfig:
     num_simulations: int = 5000
     max_steps: int = 150
     alphas: list[float] = field(default_factory=_default_alphas)
+    fig_dir: str | None = None  # if set, every figure is also saved here as PNG
+    num_recorded_paths: int = 8  # sample episodes per alpha drawn on the grid figure
+    trajectory_alphas: list[float] = field(default_factory=lambda: [0.0, 0.5, 0.9])  # subset of alphas
 
 
 @dataclass
