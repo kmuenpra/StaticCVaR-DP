@@ -1,10 +1,13 @@
 """
 Build a GridEnv config from one DeepGlobe train tile.
 
-    python -m deepglobe.build_config [--tile ID [ID ...] | --seed N] [--grid H W] [--data-dir PATH]
+    python -m deepglobe.build_config [--tile ID [ID ...] | --seed N] [--grid H W] [--window ROW COL SIZE]
 
 Writes environments/grid_configs/deepglobe_<id>_<H>x<W>.json, plus maps (.npz) and figures
-in figures/deepglobe_<id>_<H>x<W>/. Run value iteration with --grid-config <json>.
+in figures/deepglobe_<id>_<H>x<W>/. With --window, only the SIZE x SIZE pixel square at (ROW, COL)
+is used (0.5 m/pixel); the config stores it as `tile` and `window`. One config per tile and grid size:
+building another window of the same tile at the same size overwrites it.
+Run value iteration with --tile <id> or --grid-config <json>.
 The JSON points to class_params.csv (`label_params`), which GridEnv reads at load: edit the CSV to change
 per-label rewards, slips and hazard flags for every config; a `label_*` block in one JSON overrides it for that tile.
 """
@@ -24,6 +27,27 @@ from deepglobe import terrain as T
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
+
+
+def config_name(tile, grid):
+    """deepglobe_<tile>_<H>x<W>"""
+    return f"deepglobe_{tile}_{grid[0]}x{grid[1]}"
+
+
+def config_source(config):
+    """(tile, window) a labeled GridConfig was cut from, or None if it does not record a DeepGlobe tile."""
+    tile = getattr(config, "tile", None)
+    return (str(tile), None if config.window is None else tuple(config.window)) if tile else None
+
+
+def _crop(img, window):
+    """Pixel square (row, col, size) of an image; whole image if window is None."""
+    if window is None:
+        return img
+    r, c, s = window
+    if r < 0 or c < 0 or r + s > img.shape[0] or c + s > img.shape[1]:
+        raise ValueError(f"window {window} lies outside the {img.shape[0]}x{img.shape[1]} tile")
+    return img[r:r + s, c:c + s]
 
 
 def _decorate(ax, terrain, gh, gw, title):
@@ -46,12 +70,13 @@ def _decorate(ax, terrain, gh, gw, title):
 def plot_maps(tile, sat, labels, colors, names, fractions, terrain, fig_dir):
     gh, gw, k = fractions.shape
     ext = (0, gw, gh, 0)  # cell units, row 0 at top
+    step = max(1, sat.shape[0] // 600)  # downsample only large images
     cmap = ListedColormap(colors / 255.0)
     legend = [Patch(fc=colors[i] / 255.0, ec="k", label=n) for i, n in enumerate(names)]
 
     fig, ax = plt.subplots(1, 3, figsize=(16, 5.6))
-    ax[0].imshow(sat[::4, ::4], extent=ext)
-    ax[1].imshow(colors[labels[::4, ::4]].astype(np.uint8), extent=ext)
+    ax[0].imshow(sat[::step, ::step], extent=ext)
+    ax[1].imshow(colors[labels[::step, ::step]].astype(np.uint8), extent=ext)
     ax[2].imshow(fractions.argmax(-1), cmap=cmap, vmin=-0.5, vmax=k - 0.5, extent=ext)
     for a, t in zip(ax, (f"satellite {tile}", "decoded mask", f"dominant class per cell ({gh}x{gw})")):
         _decorate(a, terrain, gh, gw, t)
@@ -60,7 +85,7 @@ def plot_maps(tile, sat, labels, colors, names, fractions, terrain, fig_dir):
     save_current_figure(os.path.join(fig_dir, "tile_classes.png"))
 
     fig, ax = plt.subplots(1, 2, figsize=(12, 5.6))
-    ax[0].imshow(sat[::4, ::4], extent=ext)
+    ax[0].imshow(sat[::step, ::step], extent=ext)
     im = ax[0].imshow(terrain["reward"], cmap="magma", alpha=0.65, extent=ext)
     fig.colorbar(im, ax=ax[0], fraction=0.046, label=r"reward $r(s)=\sum_k \pi_k(s)\,r_k$")
     im = ax[1].imshow(terrain["slip"], cmap="Blues", extent=ext)
@@ -71,7 +96,7 @@ def plot_maps(tile, sat, labels, colors, names, fractions, terrain, fig_dir):
     save_current_figure(os.path.join(fig_dir, "terrain_config.png"))
 
 
-def plot_tile_mdp(tile, env, save_path, data_dir=None):
+def plot_tile_mdp(tile, env, save_path, data_dir=None, window=None):
     """
     Satellite image | land-cover mask | MDP grid (dominant class per cell, hazards hatched), one legend.
 
@@ -79,12 +104,14 @@ def plot_tile_mdp(tile, env, save_path, data_dir=None):
     :param env: Unwrapped GridEnv built from that tile's labeled config.
     :param save_path: Output PNG path.
     :param data_dir: Dataset root (default: kagglehub cache).
+    :param window: Pixel square (row, col, size) the config was built from, or None for the whole tile.
     """
     root = T.dataset_path(data_dir)
     names, colors = T.load_class_table(os.path.join(root, "class_dict.csv"))
     labels, _ = T.decode_mask(os.path.join(root, "train", f"{tile}_mask.png"), colors,
                               unknown=names.index("unknown"))
     sat = np.asarray(Image.open(os.path.join(root, "train", f"{tile}_sat.jpg")).convert("RGB"))
+    labels, sat = _crop(labels, window), _crop(sat, window)
     gh, gw = env.height, env.width
     ch, cw = labels.shape[0] // gh, labels.shape[1] // gw  # cells drop the remainder pixels, as in class_fractions
     step = max(1, labels.shape[0] // 600)
@@ -131,7 +158,11 @@ def main():
     p.add_argument("--grid", type=int, nargs=2, default=(24, 24), metavar=("H", "W"))
     p.add_argument("--params", default=os.path.join(HERE, "class_params.csv"))
     p.add_argument("--hazard-thresh", type=float, default=0.5)
+    p.add_argument("--window", type=int, nargs=3, default=None, metavar=("ROW", "COL", "SIZE"),
+                   help="Use only this SIZE x SIZE pixel square of the tile (0.5 m/pixel; 100 = 50 m).")
     args = p.parse_args()
+    if args.window and len(args.tile or []) != 1:
+        p.error("--window needs exactly one --tile")
 
     root = T.dataset_path(args.data_dir)
     names, colors = T.load_class_table(os.path.join(root, "class_dict.csv"))
@@ -143,23 +174,26 @@ def main():
 
 def build(root, names, colors, tile, args):
     """One tile -> JSON config, maps.npz and figures."""
-    name = f"deepglobe_{tile}_{args.grid[0]}x{args.grid[1]}"
+    name = config_name(tile, args.grid)
     out = os.path.join(REPO, "environments", "grid_configs", f"{name}.json")
     fig_dir = os.path.join(REPO, "figures", name)
     os.makedirs(fig_dir, exist_ok=True)
 
     labels, unmatched = T.decode_mask(os.path.join(root, "train", f"{tile}_mask.png"),
                                       colors, unknown=names.index("unknown"))
+    sat = np.asarray(Image.open(os.path.join(root, "train", f"{tile}_sat.jpg")).convert("RGB"))
+    labels, sat = _crop(labels, args.window), _crop(sat, args.window)
     fractions = T.class_fractions(labels, len(names), tuple(args.grid))
     params = T.class_params(args.params, names)
     terrain = T.build_terrain(fractions, params, args.hazard_thresh)
     label_params = os.path.relpath(os.path.abspath(args.params), REPO).replace(os.sep, "/")
-    T.to_grid_config(fractions, names, label_params, terrain, args.hazard_thresh).to_json(out)
+    T.to_grid_config(fractions, names, label_params, terrain, args.hazard_thresh,
+                     tile=tile, window=args.window).to_json(out)
 
     np.savez(os.path.join(fig_dir, "maps.npz"), class_fractions=fractions, class_names=names,
              reward=terrain["reward"], slip=terrain["slip"], hazard=terrain["hazard"],
-             start=terrain["start"], goal=terrain["goal"], tile_id=tile)
-    sat = np.asarray(Image.open(os.path.join(root, "train", f"{tile}_sat.jpg")).convert("RGB"))
+             start=terrain["start"], goal=terrain["goal"], tile_id=tile,
+             window=np.asarray(args.window if args.window else [], dtype=int))
     plot_maps(tile, sat, labels, colors, names, fractions, terrain, fig_dir)
 
     r_max = float(-terrain["reward"].min())

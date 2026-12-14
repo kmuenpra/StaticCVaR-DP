@@ -29,7 +29,7 @@ Makes the repo packages (`environments`, `algos`, `common`, `configs`) importabl
 ```
 python scripts/run_value_iteration.py --z-dim 201 --num-simulations 200 --results-dir results/smoke_vi
 ```
-Runs value iteration at `alpha=0.8` and saves `vi_maps.png` to `results/smoke_vi/alpha0.8/`.
+Runs value iteration at `alpha=0.95` and saves `vi_maps.png` to `results/smoke_vi/alpha0.95/`.
 
 ```
 python scripts/run_q_learning.py --z-dim 201 --num-simulations 200 --num-episodes 2000 --fig-dir figures/smoke_ql
@@ -71,12 +71,26 @@ python -c "import kagglehub; print(kagglehub.dataset_download('balraj98/deepglob
 ```
 python -m deepglobe.find_tiles --top 10
 ```
-A tile id is the number in the dataset's `train/<id>_sat.jpg` file names. This command ranks the tiles that contain some water by how many land-cover labels they mix, so pick an id from the `tile` column; `533952` is the top-ranked one.
+A tile id is the number in the dataset's `train/<id>_sat.jpg` file names. This command ranks the tiles that contain some water by how many land-cover labels they mix, so pick an id from the `tile` column.
 
 ```
-python -m deepglobe.build_config --tile 533952 --grid 12 12
+python -m deepglobe.build_config --tile 331533 --window 800 1700 100 --grid 10 10
 ```
-Writes `environments/grid_configs/deepglobe_533952_12x12.json`.
+Uses only the 100×100-pixel square at row 800, column 1700 (50 m × 50 m at 0.5 m/pixel) and writes `environments/grid_configs/deepglobe_331533_10x10.json` (5 m cells). The crop is stored in the config as `"tile"` and `"window": [row, col, size]`, so names stay short; there is one config per tile and grid size. Without `--window` the whole 1.2 km tile is used.
+
+### Test studies
+
+The 14 configs in `environments/grid_configs/deepglobe_*_10x10.json` are the test studies: 50 m × 50 m windows with at least four land-cover labels, water hazards (12–25 of 100 cells), start and goal at the SW/NE corners, and a hazard-free start→goal path. They were picked by scanning every train tile and checking each window against the satellite image. `python -m deepglobe.plot_studies` draws all of them on one sheet, `figures/deepglobe_windows/studies.png`:
+
+`149624`, `255876`, `331533`, `397137`, `402002`, `442329`, `444902`, `496948`, `512669`, `586670`, `651312`, `799523`, `855`, `990619`
+
+Run all of them:
+```
+for f in environments/grid_configs/deepglobe_*_10x10.json; do
+  python scripts/run_value_iteration.py --grid-config "$f" --gamma 0.95 --alpha 0 0.5 0.9
+done
+```
+The default `--gamma` is 0.95. With 0.9, wandering forever on a −1.5 cell costs only −1.5/(1−0.9) = −15, about the same as the 18-step route to the goal, so even risk-neutral policies may never reach it (seen on 651312). The default z-grid (±110) still covers max|r|/(1−γ) = 100.
 
 ### 3.3 Where to set things
 
@@ -91,23 +105,28 @@ Code `alpha` = 1 − paper α: `0` is risk-neutral, `0.99` is very risk-averse.
 ### 3.4 Run the CVaR MDP on one map
 
 ```
-python scripts/run_value_iteration.py --tile 533952 --alpha 0 0.5 0.9
+python scripts/run_value_iteration.py --tile 331533 --gamma 0.95 --alpha 0 0.5 0.9
 ```
-Solves the map once, then for each `--alpha` picks the optimal initial budget and rolls out the policy. Figures go to `results/deepglobe_533952_12x12/`:
+Solves the map once, then for each `--alpha` picks the optimal initial budget and rolls out the policy. Figures go to `results/deepglobe_331533_10x10/`:
 - `tile_overview.png`: satellite image, land-cover mask and MDP grid (hazards hatched).
 - `alpha<alpha>/vi_maps.png`: reward per cell; optimal budget z* per cell (= −VaR when starting there); max_a Q at z* with the greedy action as an arrow; sample trajectories over the CVaR value map.
+- `alpha<alpha>/trips.npz`: every simulated trip (`--num-simulations`, default 5000): discounted return, reached goal, entered water, steps to goal (−1 if not reached) and the state path (`paths[path_start[i]:path_start[i+1]]`).
+- `metrics.csv` (also printed as a table), one row per alpha, computed by `common.utils.trip_metrics`:
+  - empirical CVaR = mean of the ⌈αN⌉ lowest discounted returns (α = paper tail mass), with a 95% interval from the 2.5th–97.5th percentiles over 300 bootstrap resamples;
+  - mean return (= CVaR at α = 1), success rate (goal reached within `--max-steps`), water-entry rate (any hazard cell visited), mean steps to goal over successful trips;
+  - `cvar_vi` and `z0`, the value-iteration CVaR and optimal initial budget, for comparison.
 
-`scripts/run_q_learning.py` takes `--tile` too, but it sweeps `alphas` from `configs/config.py` and saves its figures to `figures/deepglobe_533952_12x12/ql/`.
+`scripts/run_q_learning.py` takes `--tile` too, but it sweeps `alphas` from `configs/config.py` and saves its figures to `figures/deepglobe_331533_10x10/ql/`.
 
 | Optional flag | Default | Meaning |
 |---|---|---|
-| `--tile ID` | | `533952` uses the smallest grid built for the tile; `533952_24x24` picks one |
+| `--tile ID` | | A study's tile id such as `331533` (or `331533_10x10` to pick a grid size) |
 | `--z-dim N` | 501 | Budget-grid points; more is more accurate but slower (the paper uses 5001) |
 | `--z-min`, `--z-max` | -110, 110 | Budget-grid range; must cover ±max\|r\|/(1−γ) (the script warns if not) |
 | `--tol` | 1e-4 | Value iteration stops when a sweep changes no Q-value by more than this; `1e-2` takes about half as many sweeps |
 | `--z-mapping` | floor | `floor` gives a lower bound on CVaR, `ceil` an upper bound |
-| `--gamma` | 0.9 | Discount factor |
-| `--alpha A [A ...]` | 0.8 | Risk level(s), code convention; one `alpha<A>/` folder each |
+| `--gamma` | 0.95 | Discount factor |
+| `--alpha A [A ...]` | 0.95 | Risk level(s), code convention; one `alpha<A>/` folder each |
 | `--num-simulations` | 5000 | Rollouts per alpha for the empirical CVaR and plots |
 | `--max-steps` | 500 | Step limit per rollout (a rollout stops at the goal) |
 | `--seed` | 1 | Random seed |

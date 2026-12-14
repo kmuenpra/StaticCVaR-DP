@@ -20,7 +20,7 @@ class EnvConfig:
 @dataclass
 class CommonExperimentConfig:
     seed: int = 1
-    gamma: float = 0.9
+    gamma: float = 0.95  # 0.9 lets loitering on cheap cells (-1.5/(1-0.9) = -15) beat reaching the goal
     z_dim: int = 501  # paper App. D uses 5001 (pass --z-dim 5001 to reproduce); 501 keeps VI fast
     z_min: float = -110.0
     z_max: float = 110.0
@@ -36,7 +36,7 @@ class CommonExperimentConfig:
 
 @dataclass
 class ValueIterationConfig:
-    alpha: float = 0.8  # placeholder
+    alpha: float = 0.95  # default risk level for run_value_iteration.py (paper alpha = 0.05)
     tol: float = 1e-4  # stop when a sweep changes no Q-value by more than this
 
 

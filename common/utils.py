@@ -286,6 +286,44 @@ def cvar_state_maps(
             "q": q_at_z.max(axis=-1), "action": q_at_z.argmax(axis=-1)}
 
 
+def trip_metrics(eps: dict, tail: float, *, n_boot: int = 300, seed: int = 0) -> dict:
+    """
+    Policy-performance metrics over simulated trips (output of simulate_policy).
+
+    Per trip i: discounted return R_i, reached goal g_i, entered a hazard (water) h_i, and steps to the
+    goal tau_i (the episode length, since episodes stop at the goal). Over N trips, with returns sorted
+    ascending, the empirical CVaR is the mean of the ceil(tail * N) lowest returns; its 95% interval is the
+    2.5th-97.5th percentile of that estimate over n_boot bootstrap resamples of the trips.
+
+    :param eps: Episode statistics from simulate_policy.
+    :param tail: Tail mass, the paper's alpha (1 = mean return); code alpha = 1 - tail.
+    :param n_boot: Bootstrap resamples for the CVaR interval.
+    :param seed: Seed for the bootstrap resampling (separate from the rollout RNG).
+    :return: Dict of scalar metrics.
+    """
+    returns = np.asarray(eps["eps_return"], dtype=float)
+    reached = np.asarray(eps["eps_goal_reached"], dtype=bool)
+    water = np.asarray(eps["eps_cliff_falls"]) > 0
+    steps = np.asarray(eps["eps_length"], dtype=float)
+    n = returns.size
+    m = int(np.ceil(tail * n))
+
+    def cvar(x):  # mean of the m lowest returns, along the last axis
+        return np.sort(x, axis=-1)[..., :m].mean(axis=-1)
+
+    boot = cvar(returns[np.random.default_rng(seed).integers(n, size=(n_boot, n))])
+    return {
+        "n_trips": n,
+        "cvar": float(cvar(returns)),
+        "cvar_lo": float(np.percentile(boot, 2.5)),
+        "cvar_hi": float(np.percentile(boot, 97.5)),
+        "mean_return": float(returns.mean()),
+        "success_rate": float(reached.mean()),
+        "water_rate": float(water.mean()),
+        "mean_steps_to_goal": float(steps[reached].mean()) if reached.any() else float("nan"),
+    }
+
+
 def simulate_policy(
     env,
     policy: np.ndarray,

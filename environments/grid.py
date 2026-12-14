@@ -27,7 +27,7 @@ PER_CELL_FIELDS = ("rewards", "side_slip", "back_slip")  # replaced by label val
 
 def deepglobe_config(tile: str) -> str:
     """
-    Grid-config path for a DeepGlobe tile: ``533952`` (smallest grid built for it) or ``533952_24x24``.
+    Grid-config path for a DeepGlobe tile: ``331533`` (smallest grid built for it) or ``331533_10x10``.
     """
     folder = os.path.join(REPO, "environments", "grid_configs")
     pattern = f"deepglobe_{tile}.json" if "x" in tile else f"deepglobe_{tile}_*x*.json"
@@ -57,6 +57,8 @@ class GridConfig:
     width: int
     start: tuple[int, int]
     goal: tuple[int, int]
+    tile: str | None = None            # DeepGlobe source tile id (metadata; the env ignores it)
+    window: list | None = None         # [row, col, size] pixel crop of that tile (metadata)
     label_params: str | None = None    # per-label CSV, e.g. deepglobe/class_params.csv
     label_rewards: dict | None = None  # label -> reward (<= 0), used with `labels`
     label_side_slip: dict | None = None  # label -> side_slip, used with `labels`
@@ -185,7 +187,7 @@ class GridEnv(gym.Env):
             path = self.config.label_params
             path = path if os.path.isabs(path) else os.path.join(REPO, path)
             with open(path, newline="") as f:
-                rows = list(csv.DictReader(f))
+                rows = list(csv.DictReader(f, skipinitialspace=True))  # allows space-aligned columns
             for key, col in LABEL_COLUMNS.items():
                 if table[key] is None and rows and col in rows[0]:
                     table[key] = {r["name"]: float(r[col]) for r in rows}

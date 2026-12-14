@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trajectory-alphas", type=float, nargs="+", default=None,
                         help="Risk levels (subset of the alpha sweep) shown on the grid-trajectory figure.")
     parser.add_argument("--tile", type=str, default=None,
-                        help="DeepGlobe tile id (e.g. 533952 or 533952_24x24); uses its grid config and, "
+                        help="DeepGlobe tile id (e.g. 331533 or 331533_10x10); uses its grid config and, "
                              "without --fig-dir, saves figures to figures/deepglobe_<id>_<H>x<W>/ql.")
     parser.add_argument("--grid-config", type=str, default=None,
                         help="GridEnv JSON config (e.g. environments/grid_configs/cliffwalk.json).")

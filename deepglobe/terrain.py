@@ -25,7 +25,7 @@ def dataset_path(data_dir: str | None = None) -> str:
 
 def read_csv(path: str) -> list[dict]:
     with open(path, newline="") as f:
-        return list(csv.DictReader(f))
+        return list(csv.DictReader(f, skipinitialspace=True))  # allows space-aligned columns
 
 
 def load_class_table(path: str) -> tuple[list[str], np.ndarray]:
@@ -84,9 +84,11 @@ def build_terrain(fractions: np.ndarray, params: dict, hazard_thresh: float = 0.
 
 
 def to_grid_config(fractions: np.ndarray, names: list[str], label_params: str, terrain: dict,
-                   hazard_thresh: float = 0.5) -> GridConfig:
-    """Labeled GridConfig: per-cell label fractions; per-label reward/slips/hazard read from `label_params` at load."""
+                   hazard_thresh: float = 0.5, tile: str | None = None, window=None) -> GridConfig:
+    """Labeled GridConfig: per-cell label fractions; per-label reward/slips/hazard read from `label_params` at load.
+    `tile` and `window` ([row, col, size] pixels) record where the map was cut from."""
     gh, gw, _ = fractions.shape
     return GridConfig(height=gh, width=gw, start=terrain["start"], goal=terrain["goal"],
+                      tile=tile, window=None if window is None else [int(v) for v in window],
                       label_params=label_params, hazard_thresh=hazard_thresh,
                       label_names=list(names), labels=np.round(fractions, 4))

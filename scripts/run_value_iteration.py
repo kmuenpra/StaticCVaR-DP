@@ -5,18 +5,23 @@ Solves static CVaR by value iteration once, then for each risk level in --alpha 
 initial budget, rolls out the greedy augmented policy, and saves the figures to results/<grid>/:
   tile_overview.png         satellite | land-cover mask | MDP grid   (DeepGlobe configs only)
   alpha<alpha>/vi_maps.png  reward | optimal budget z* | Q at z* + greedy action | trajectories
+  alpha<alpha>/trips.npz    every simulated trip: return, reached goal, entered water, steps, state path
+  metrics.csv               one row per alpha: empirical CVaR (+ 95% bootstrap interval), mean return,
+                            success rate, water-entry rate, mean steps to goal (see common.utils.trip_metrics)
 """
+
+import csv
 
 import argparse
 import os
-import re
 import numpy as np
 import gymnasium as gym
 from typing import Any
 import environments
 from environments.grid import deepglobe_config
+from deepglobe.build_config import config_source, plot_tile_mdp
 from common.plotting import plot_vi_maps
-from common.utils import simulate_policy, empirical_cvar, cvar_state_maps
+from common.utils import simulate_policy, cvar_state_maps, trip_metrics
 from algos.value_iteration import infinite_horizon_static_cvar_value_iteration, outer_opt
 from configs.config import default_vi_config
 
@@ -38,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--z-mapping", type=str, choices=["ceil", "floor"], default=None)
     parser.add_argument("--alpha", type=float, nargs="+", default=None,
                         help="Risk level(s), code convention: 0 is risk-neutral, 0.9 is paper alpha = 0.1 "
-                             "(default 0.8). Several values give one result folder each, e.g. --alpha 0 0.5 0.9.")
+                             "(default 0.95). Several values give one result folder each, e.g. --alpha 0 0.5 0.9.")
     parser.add_argument("--tol", type=float, default=None,
                         help="Stop when a sweep changes no Q-value by more than this (default 1e-4).")
     parser.add_argument("--num-simulations", type=int, default=None)
@@ -48,7 +53,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--results-dir", type=str, default=None,
                         help="Output folder (default results/<grid>); one alpha<alpha>/ subfolder per alpha.")
     parser.add_argument("--tile", type=str, default=None,
-                        help="DeepGlobe tile id (e.g. 533952 or 533952_24x24); uses its grid config.")
+                        help="DeepGlobe tile id (e.g. 331533 or 331533_10x10); "
+                             "uses its grid config.")
     parser.add_argument("--grid-config", type=str, default=None,
                         help="GridEnv JSON config (e.g. environments/grid_configs/cliffwalk.json).")
     return parser
@@ -123,11 +129,11 @@ def main() -> None:
     augmented_policy = np.argmax(cvar_q_value, axis=-1)
 
     os.makedirs(results_dir, exist_ok=True)
-    tile = re.match(r"deepglobe_(\d+)_\d+x\d+$", grid_name)
-    if tile and env.unwrapped.config.labels is not None:
-        from deepglobe.build_config import plot_tile_mdp
-        plot_tile_mdp(tile.group(1), env.unwrapped, os.path.join(results_dir, "tile_overview.png"))
+    source = config_source(getattr(env.unwrapped, "config", None))  # (tile, window) for DeepGlobe configs
+    if source:
+        plot_tile_mdp(source[0], env.unwrapped, os.path.join(results_dir, "tile_overview.png"), window=source[1])
 
+    rows = []
     for alpha in alphas:
         # Outer optimization over z, then roll out the greedy augmented policy from the optimal budget
         z_opt, z_opt_idx, cvar_est = outer_opt(cvar_q_value, env.unwrapped.start_state, alpha, z_grid,
@@ -144,16 +150,40 @@ def main() -> None:
             max_steps=cfg.common.max_steps,
             n_sim=cfg.common.num_simulations,
             rng=rng,
-            record_paths=cfg.common.num_recorded_paths,
+            record_paths=cfg.common.num_simulations,  # keep every trip's path for trips.npz
         )
-        returns = eps["eps_return"]
-        emp_cvar = -empirical_cvar(-returns, np.full(returns.size, 1.0 / returns.size), alpha)
-        print(f"alpha {alpha:g} (paper {1 - alpha:g}) | z0 {z_opt:.2f} | CVaR VI {cvar_est:.3f}, "
-              f"rollouts {emp_cvar:.3f} | mean return {returns.mean():.3f} | "
-              f"goal reached {100 * eps['eps_goal_reached'].mean():.0f}%")
-        plot_vi_maps(env.unwrapped, maps, eps["paths"], 1 - alpha,
-                     os.path.join(results_dir, f"alpha{alpha:g}", "vi_maps.png"))
-    print(f"Figures saved to {os.path.relpath(results_dir)}")
+        m = trip_metrics(eps, 1 - alpha, seed=cfg.common.seed)
+        rows.append({"alpha": alpha, "alpha_paper": round(1 - alpha, 6), "z0": z_opt, "cvar_vi": cvar_est, **m,
+                     "max_steps": cfg.common.max_steps})
+
+        alpha_dir = os.path.join(results_dir, f"alpha{alpha:g}")
+        plot_vi_maps(env.unwrapped, maps, eps["paths"][: cfg.common.num_recorded_paths], 1 - alpha,
+                     os.path.join(alpha_dir, "vi_maps.png"))
+        reached = eps["eps_goal_reached"]
+        np.savez_compressed(
+            os.path.join(alpha_dir, "trips.npz"),
+            discounted_return=eps["eps_return"],
+            reached_goal=reached,
+            entered_water=eps["eps_cliff_falls"] > 0,
+            steps_to_goal=np.where(reached, eps["eps_length"], -1),  # -1: goal not reached within max_steps
+            paths=np.concatenate(eps["paths"]),  # trip i's states: paths[path_start[i]:path_start[i + 1]]
+            path_start=np.concatenate([[0], np.cumsum([len(p) for p in eps["paths"]])]),
+        )
+
+    with open(os.path.join(results_dir, "metrics.csv"), "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    n, T = rows[0]["n_trips"], cfg.common.max_steps
+    print(f"\n{n} trips per alpha, up to {T} steps each, gamma {cfg.common.gamma:g}")
+    print(f"{'alpha':>6} {'z0':>6} {'CVaR (VI)':>10} {'CVaR (trips) [95% CI]':>26} {'mean R':>8} "
+          f"{'success':>8} {'water':>7} {'steps':>6}")
+    for r in rows:
+        print(f"{r['alpha_paper']:>6g} {r['z0']:>6.2f} {r['cvar_vi']:>10.3f} "
+              f"{r['cvar']:>9.3f} [{r['cvar_lo']:.3f}, {r['cvar_hi']:.3f}] {r['mean_return']:>8.3f} "
+              f"{100 * r['success_rate']:>7.1f}% {100 * r['water_rate']:>6.1f}% {r['mean_steps_to_goal']:>6.1f}")
+    print(f"(alpha is the paper's tail mass; 1 = risk-neutral)\nResults saved to {os.path.relpath(results_dir)}")
 
 
 if __name__ == "__main__":
