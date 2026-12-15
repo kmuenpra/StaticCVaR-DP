@@ -80,17 +80,35 @@ Uses only the 100×100-pixel square at row 800, column 1700 (50 m × 50 m at 0.5
 
 ### Test studies
 
-The 14 configs in `environments/grid_configs/deepglobe_*_10x10.json` are the test studies: 50 m × 50 m windows with at least four land-cover labels, water hazards (12–25 of 100 cells), start and goal at the SW/NE corners, and a hazard-free start→goal path. They were picked by scanning every train tile and checking each window against the satellite image. `python -m deepglobe.plot_studies` draws all of them on one sheet, `figures/deepglobe_windows/studies.png`:
+15 maps, one per tile: `environments/grid_configs/deepglobe_<id>_10x10.json` (50 m × 50 m, 5 m cells). The start and goal in each config are chosen so that the risk-averse route differs from the risk-neutral one.
 
-`149624`, `255876`, `331533`, `397137`, `402002`, `442329`, `444902`, `496948`, `512669`, `586670`, `651312`, `799523`, `855`, `990619`
+| Tile id | Start (row, col) | Goal (row, col) |
+|---|---|---|
+| 855 | (2, 9) | (8, 6) |
+| 149624 | (0, 1) | (9, 6) |
+| 255876 | (4, 9) | (3, 1) |
+| 331533 | (9, 0) | (0, 7) |
+| 397137 | (9, 1) | (7, 8) |
+| 402002 | (5, 5) | (0, 1) |
+| 442329 | (0, 9) | (4, 4) |
+| 444902 | (9, 3) | (5, 9) |
+| 496948 | (0, 7) | (5, 3) |
+| 512669 | (8, 0) | (1, 6) |
+| 586670 | (1, 8) | (7, 5) |
+| 651312 | (6, 2) | (1, 4) |
+| 799523 | (4, 0) | (0, 6) |
+| 989499 | (0, 5) | (9, 9) |
+| 990619 | (1, 5) | (9, 7) |
 
-Run all of them:
+989499 is a narrow-corridor case: its config sets water to −20 (all others use −10 from the CSV).
+
+Generate all results (about 5 min per map):
 ```
 for f in environments/grid_configs/deepglobe_*_10x10.json; do
-  python scripts/run_value_iteration.py --grid-config "$f" --gamma 0.95 --alpha 0 0.5 0.9
+  python scripts/run_value_iteration.py --grid-config "$f" --z-min -10 --z-max 210 --z-dim 1101 --alpha 0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9
 done
 ```
-The default `--gamma` is 0.95. With 0.9, wandering forever on a −1.5 cell costs only −1.5/(1−0.9) = −15, about the same as the 18-step route to the goal, so even risk-neutral policies may never reach it (seen on 651312). The default z-grid (±110) still covers max|r|/(1−γ) = 100.
+Results go to `results/deepglobe_<id>_10x10/`; open `trajectories.html` there. For one map, use `--tile <id>` instead of `--grid-config "$f"`. You can ignore the z-grid warning: rewards are ≤ 0, so only z ≥ 0 is used.
 
 ### 3.3 Where to set things
 
@@ -109,8 +127,9 @@ python scripts/run_value_iteration.py --tile 331533 --gamma 0.95 --alpha 0 0.5 0
 ```
 Solves the map once, then for each `--alpha` picks the optimal initial budget and rolls out the policy. Figures go to `results/deepglobe_331533_10x10/`:
 - `tile_overview.png`: satellite image, land-cover mask and MDP grid (hazards hatched).
-- `alpha<alpha>/vi_maps.png`: reward per cell; optimal budget z* per cell (= −VaR when starting there); max_a Q at z* with the greedy action as an arrow; sample trajectories over the CVaR value map.
+- `alpha<alpha>/vi_maps.png`: reward per cell; optimal budget z* per cell (= −VaR when starting there); max_a Q at z* with the greedy action as an arrow; over the CVaR value map, the moves between neighbouring cells made by at least `--min-share` of the trips (line width = share).
 - `alpha<alpha>/trips.npz`: every simulated trip (`--num-simulations`, default 5000): discounted return, reached goal, entered water, steps to goal (−1 if not reached) and the state path (`paths[path_start[i]:path_start[i+1]]`).
+- `trajectories.html`: open in a browser. The MDP grid with those shared moves drawn on top, a slider over alpha and the metrics table (frames also in `trajectories/alpha<alpha>.png`). Rebuild from saved results without rerunning VI: `python -m deepglobe.trajectory_viewer --tile 331533`.
 - `metrics.csv` (also printed as a table), one row per alpha, computed by `common.utils.trip_metrics`:
   - empirical CVaR = mean of the ⌈αN⌉ lowest discounted returns (α = paper tail mass), with a 95% interval from the 2.5th–97.5th percentiles over 300 bootstrap resamples;
   - mean return (= CVaR at α = 1), success rate (goal reached within `--max-steps`), water-entry rate (any hazard cell visited), mean steps to goal over successful trips;
@@ -130,22 +149,22 @@ Solves the map once, then for each `--alpha` picks the optimal initial budget an
 | `--num-simulations` | 5000 | Rollouts per alpha for the empirical CVaR and plots |
 | `--max-steps` | 500 | Step limit per rollout (a rollout stops at the goal) |
 | `--seed` | 1 | Random seed |
-| `--num-paths` | 10 | Sample trajectories drawn on the value map, one colour each |
+| `--min-share` | 0.1 | Trajectory map: draw a move between neighbouring cells if at least this share of trips use it (line width = share) |
 | `--results-dir DIR` | `results/<grid>` | Output folder |
 | `--grid-config PATH` | | Any grid-config JSON, instead of `--tile` |
 
-`run_q_learning.py` takes `--trajectory-alphas` and `--fig-dir NAME` (save to `figures/NAME/`) instead of `--alpha`, `--num-paths` and `--results-dir`. It also takes `--num-episodes`, `--learning-rate`, `--min-learning-rate`, `--lr-decay`, `--epsilon-start`, `--epsilon-end` and `--epsilon-decay`. The alpha sweep itself is `alphas` in `configs/config.py`.
+`run_q_learning.py` takes `--trajectory-alphas` and `--fig-dir NAME` (save to `figures/NAME/`) instead of `--alpha`, `--min-share` and `--results-dir`. It also takes `--num-episodes`, `--learning-rate`, `--min-learning-rate`, `--lr-decay`, `--epsilon-start`, `--epsilon-end` and `--epsilon-decay`. The alpha sweep itself is `alphas` in `configs/config.py`.
 
 ## Appendix: DeepGlobe labels
 
-The 7 labels in the dataset's `class_dict.csv`. Avg. share is over the 803 train tiles; reward, side slip and hazard are the current values in `deepglobe/class_params.csv` (back slip is 0 for all).
+The 7 labels in the dataset's `class_dict.csv`. Avg. share is over the 803 train tiles. Reward, slips and hazard are the current values in `deepglobe/class_params.csv`.
 
-| Label | Mask colour (RGB) | Covers | Avg. share | Reward | Side slip | Hazard |
-|---|---|---|---|---|---|---|
-| `urban_land` | cyan (0, 255, 255) | built-up areas, roads, buildings | 10.8% | −1.0 | 0.025 | no |
-| `agriculture_land` | yellow (255, 255, 0) | farms, cropland, orchards, plantations | 57.7% | −2.0 | 0.05 | no |
-| `rangeland` | magenta (255, 0, 255) | green land that isn't forest or farm, such as grass and shrubs | 8.5% | −1.5 | 0.05 | no |
-| `forest_land` | green (0, 255, 0) | land with substantial tree cover | 11.2% | −3.0 | 0.075 | no |
-| `water` | blue (0, 0, 255) | rivers, lakes, ponds, wetlands, sea | 3.3% | −10.0 | 0.15 | yes |
-| `barren_land` | white (255, 255, 255) | bare rock, sand, beach, mountains, no vegetation | 8.5% | −1.5 | 0.10 | no |
-| `unknown` | black (0, 0, 0) | clouds and unlabelled areas | 0.1% | −20.0 | 0.10 | yes |
+| Label | Mask colour (RGB) | Covers | Avg. share | Reward | Side slip | Back slip | Hazard |
+|---|---|---|---|---|---|---|---|
+| `urban_land` | cyan (0, 255, 255) | built-up areas, roads, buildings | 10.8% | −1.0 | 0.11 | 0.05 | no |
+| `agriculture_land` | yellow (255, 255, 0) | farms, cropland, orchards, plantations | 57.7% | −1.2 | 0.11 | 0 | no |
+| `rangeland` | magenta (255, 0, 255) | green land that isn't forest or farm, such as grass and shrubs | 8.5% | −1.1 | 0.11 | 0 | no |
+| `forest_land` | green (0, 255, 0) | land with substantial tree cover | 11.2% | −1.3 | 0.11 | 0.08 | no |
+| `water` | blue (0, 0, 255) | rivers, lakes, ponds, wetlands, sea | 3.3% | −10.0 | 0.11 | 0 | yes |
+| `barren_land` | white (255, 255, 255) | bare rock, sand, beach, mountains, no vegetation | 8.5% | −1.1 | 0.11 | 0 | no |
+| `unknown` | black (0, 0, 0) | clouds and unlabelled areas | 0.1% | −5.0 | 0.11 | 0 | yes |

@@ -4,8 +4,10 @@ CVaR Value Iteration Script
 Solves static CVaR by value iteration once, then for each risk level in --alpha picks the optimal
 initial budget, rolls out the greedy augmented policy, and saves the figures to results/<grid>/:
   tile_overview.png         satellite | land-cover mask | MDP grid   (DeepGlobe configs only)
-  alpha<alpha>/vi_maps.png  reward | optimal budget z* | Q at z* + greedy action | trajectories
+  alpha<alpha>/vi_maps.png  reward | optimal budget z* | Q at z* + greedy action | moves most trips share
   alpha<alpha>/trips.npz    every simulated trip: return, reached goal, entered water, steps, state path
+  trajectories.html         alpha slider over the MDP grid with the shared moves (DeepGlobe configs only;
+                            frames in trajectories/, see deepglobe.trajectory_viewer)
   metrics.csv               one row per alpha: empirical CVaR (+ 95% bootstrap interval), mean return,
                             success rate, water-entry rate, mean steps to goal (see common.utils.trip_metrics)
 """
@@ -48,8 +50,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Stop when a sweep changes no Q-value by more than this (default 1e-4).")
     parser.add_argument("--num-simulations", type=int, default=None)
     parser.add_argument("--max-steps", type=int, default=None)
-    parser.add_argument("--num-paths", type=int, default=None,
-                        help="Sample trajectories drawn on the map (default 10).")
+    parser.add_argument("--min-share", type=float, default=0.1,
+                        help="Draw a move on the trajectory map if at least this fraction of trips use it (default 0.1).")
     parser.add_argument("--results-dir", type=str, default=None,
                         help="Output folder (default results/<grid>); one alpha<alpha>/ subfolder per alpha.")
     parser.add_argument("--tile", type=str, default=None,
@@ -86,8 +88,6 @@ def main() -> None:
         cfg.common.num_simulations = args.num_simulations
     if args.max_steps is not None:
         cfg.common.max_steps = args.max_steps
-    if args.num_paths is not None:
-        cfg.common.num_recorded_paths = args.num_paths
     if args.grid_config is not None:
         cfg.env.grid_config = args.grid_config
     if args.tile is not None:
@@ -157,8 +157,8 @@ def main() -> None:
                      "max_steps": cfg.common.max_steps})
 
         alpha_dir = os.path.join(results_dir, f"alpha{alpha:g}")
-        plot_vi_maps(env.unwrapped, maps, eps["paths"][: cfg.common.num_recorded_paths], 1 - alpha,
-                     os.path.join(alpha_dir, "vi_maps.png"))
+        plot_vi_maps(env.unwrapped, maps, eps["paths"], 1 - alpha,
+                     os.path.join(alpha_dir, "vi_maps.png"), min_share=args.min_share)
         reached = eps["eps_goal_reached"]
         np.savez_compressed(
             os.path.join(alpha_dir, "trips.npz"),
@@ -174,6 +174,9 @@ def main() -> None:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
+    if source:
+        from deepglobe.trajectory_viewer import build_viewer
+        build_viewer(results_dir, env.unwrapped, min_share=args.min_share)
 
     n, T = rows[0]["n_trips"], cfg.common.max_steps
     print(f"\n{n} trips per alpha, up to {T} steps each, gamma {cfg.common.gamma:g}")

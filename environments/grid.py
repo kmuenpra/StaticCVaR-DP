@@ -35,8 +35,10 @@ def deepglobe_config(tile: str) -> str:
     if not matches:
         raise FileNotFoundError(f"no grid config for tile {tile} in {folder}; build it with "
                                 f"python -m deepglobe.build_config --tile {tile.split('_')[0]}")
-    size = lambda p: np.prod([int(v) for v in re.findall(r"_(\d+)x(\d+)\.json$", p)[0]])
-    return min(matches, key=size)
+    def rank(p):  # smallest grid first; the plain config before variants such as ..._10x10_br-tl.json
+        h, w = re.findall(r"_(\d+)x(\d+)", os.path.basename(p))[0]
+        return int(h) * int(w), len(os.path.basename(p))
+    return min(matches, key=rank)
 
 
 @dataclass

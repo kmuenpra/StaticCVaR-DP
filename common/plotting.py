@@ -525,16 +525,60 @@ def _mark_start_goal(ax, env, fontsize: float | None = 9) -> None:
                     bbox=dict(boxstyle="round,pad=0.15", fc="w", ec="k", lw=0.8))
 
 
-def plot_vi_maps(env, maps: dict, paths: list, alpha: float, save_path: str) -> None:
+def draw_shared_moves(ax, env, paths: list, min_share: float = 0.1, offset: float = 0.0,
+                      color: str = "#ff4d4d", outline: str = "w") -> list:
+    """
+    Draw the moves the trips share. Exact routes rarely repeat under slips, so for each pair of
+    neighbouring cells this counts the fraction of trips that step between them (either direction)
+    at least once, and draws the pairs with at least min_share as lines of width proportional to it.
+
+    :param ax: Matplotlib axes showing the grid.
+    :param env: Unwrapped grid environment (from_state maps a state to (row, col)).
+    :param paths: State-index arrays, one per trip; states >= the number of grid cells are skipped.
+    :param min_share: Smallest fraction of trips a move must appear in to be drawn.
+    :param offset: Added to cell coordinates (0 when cell centres are integers, 0.5 for extent (0, w, h, 0)).
+    :param color: Line colour.
+    :param outline: Colour of the line's outline.
+    :return: Legend handles for the line widths at 10%, 50% and 100%.
+    """
+    import matplotlib.patheffects as pe
+    from matplotlib.lines import Line2D
+
+    n = _n_cells(env)
+    count: dict[tuple[int, int], int] = {}
+    for path in paths:
+        path = np.asarray(path)
+        path = path[path < n]
+        for e in {(min(a, b), max(a, b)) for a, b in zip(path[:-1].tolist(), path[1:].tolist()) if a != b}:
+            count[e] = count.get(e, 0) + 1
+    n_trips = max(len(paths), 1)
+
+    def width(f: float) -> float:
+        return 0.8 + 7.0 * f
+
+    for (a, b), cnt in sorted(count.items(), key=lambda kv: kv[1]):  # thickest on top
+        f = cnt / n_trips
+        if f < min_share:
+            continue
+        (ra, ca), (rb, cb) = env.from_state(a), env.from_state(b)
+        ax.plot([ca + offset, cb + offset], [ra + offset, rb + offset], "-", color=color, lw=width(f),
+                solid_capstyle="round", path_effects=[pe.Stroke(linewidth=width(f) + 1.6, foreground=outline),
+                                                      pe.Normal()])
+    return [Line2D([], [], color=color, lw=width(f), label=f"{f:.0%}") for f in (0.1, 0.5, 1.0)]
+
+
+def plot_vi_maps(env, maps: dict, paths: list, alpha: float, save_path: str, min_share: float = 0.1) -> None:
     """
     Four grid maps: reward per cell (numbers); optimal budget z*(s) per cell (numbers);
-    max_a Q(s, z*(s), a) with the greedy action as an arrow; sample trajectories over the CVaR value.
+    max_a Q(s, z*(s), a) with the greedy action as an arrow; the moves between neighbouring cells shared by
+    at least min_share of the trips, line width proportional to that share, over the CVaR value.
 
     :param env: Unwrapped grid environment (CliffWalkEnv or GridEnv).
     :param maps: Output of common.utils.cvar_state_maps (keys z, q, action, value; arrays of shape (nS,)).
     :param paths: State-index arrays from simulate_policy(record_paths=...).
     :param alpha: Risk level in the paper convention (tail mass; 1 = risk-neutral).
     :param save_path: Output PNG path.
+    :param min_share: Smallest fraction of trips a move must appear in to be drawn.
     :return: None.
     """
     h, w, n = env.height, env.width, _n_cells(env)
@@ -579,18 +623,13 @@ def plot_vi_maps(env, maps: dict, paths: list, alpha: float, save_path: str) -> 
 
     im = ax[3].imshow(value, cmap="viridis")
     fig.colorbar(im, ax=ax[3], shrink=0.8, label=r"CVaR$_\alpha$ from cell")
-    import matplotlib.patheffects as pe
-    colors = plt.get_cmap("tab10" if len(paths) <= 10 else "tab20").colors  # one colour per episode
-    for k, path in enumerate(paths):
-        path = np.asarray(path)
-        rc = np.array([env.from_state(int(s)) for s in path[path < n]], dtype=float)
-        jitter = (k - (len(paths) - 1) / 2) * 0.04
-        ax[3].plot(rc[:, 1] + jitter, rc[:, 0] + jitter, "-", color=colors[k % len(colors)], lw=1.6,
-                   path_effects=[pe.Stroke(linewidth=2.8, foreground="w"), pe.Normal()])
+    handles = draw_shared_moves(ax[3], env, paths, min_share=min_share)
+    ax[3].legend(handles=handles, title="share of trips", loc="upper left", bbox_to_anchor=(1.0, 0.0),
+                 fontsize=8, title_fontsize=8, frameon=False)
 
     titles = ("Reward", rf"Optimal budget $z^*$ ($\alpha$ = {alpha:g})",
               r"Optimal $Q$ at $z^*$, greedy action",
-              rf"Trajectories over CVaR value ({len(paths)} episodes)")
+              rf"Moves used by $\geq${min_share:.0%} of {len(paths)} trips")
     for a, t in zip(ax, titles):
         _mark_start_goal(a, env, fontsize=None if a in (ax[0], ax[1], ax[2]) else max(fs + 2, 7))  # keep numbers visible
         a.set_title(t, fontsize=12)

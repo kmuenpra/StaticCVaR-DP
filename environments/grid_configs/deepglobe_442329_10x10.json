@@ -1,8 +1,8 @@
 {
  "height": 10,
  "width": 10,
- "start": [9, 0],
- "goal": [0, 9],
+ "start": [0, 9],
+ "goal": [4, 4],
  "tile": "442329",
  "window": [300, 500, 100],
  "label_params": "deepglobe/class_params.csv",
