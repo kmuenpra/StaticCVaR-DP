@@ -94,8 +94,14 @@ ENV/
 CLAUDE.md
 .claude/
 
-# Generated figures and results: ignored, except the README reference images and the study overview sheet
+# Generated figures and results: ignored, except the README reference images, the study overview sheet
+# and a summary per test map (slider page, metrics, overview)
 figures/*
 !figures/cliffwalk_reference/
 !figures/deepglobe_windows/
-results/
+results/*
+!results/deepglobe_*_10x10/
+results/deepglobe_*_10x10/*
+!results/deepglobe_*_10x10/trajectories.html
+!results/deepglobe_*_10x10/metrics.csv
+!results/deepglobe_*_10x10/tile_overview.png
