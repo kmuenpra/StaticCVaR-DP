@@ -96,7 +96,7 @@ def plot_maps(tile, sat, labels, colors, names, fractions, terrain, fig_dir):
     save_current_figure(os.path.join(fig_dir, "terrain_config.png"))
 
 
-def draw_mdp_grid(ax, env, names, colors):
+def draw_mdp_grid(ax, env, names, colors, hazard=True):
     """
     Draw a labeled GridEnv as cells coloured by their dominant land-cover class, hazards hatched red.
     Axes run in cell units with row 0 at the top, so cell (r, c) is centred at (c + 0.5, r + 0.5).
@@ -105,6 +105,7 @@ def draw_mdp_grid(ax, env, names, colors):
     :param env: Unwrapped GridEnv built from a labeled config.
     :param names: Class names from class_dict.csv.
     :param colors: (K, 3) RGB colours from class_dict.csv.
+    :param hazard: Hatch the hazard cells.
     :return: Indices into names of the classes that dominate at least one cell.
     """
     gh, gw = env.height, env.width
@@ -116,7 +117,7 @@ def draw_mdp_grid(ax, env, names, colors):
         ax.axhline(r, color="0.35", lw=0.4)
     for c in range(gw + 1):
         ax.axvline(c, color="0.35", lw=0.4)
-    for r, c in np.argwhere(env.hazard):
+    for r, c in np.argwhere(env.hazard) if hazard else []:
         ax.add_patch(Rectangle((c, r), 1, 1, fill=False, hatch="xxx", edgecolor="red", lw=0))
     return sorted({names.index(env.config.label_names[k]) for k in np.unique(dominant)})
 
